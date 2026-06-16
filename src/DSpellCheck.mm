@@ -133,7 +133,9 @@ static Settings g_set;
 static std::string configDir() {
     char buf[1024] = {0};
     npp(NPPM_GETPLUGINSCONFIGDIR, sizeof(buf), (intptr_t)buf);
-    std::string dir = buf[0] ? buf : (nsToStd(NSHomeDirectory()) + "/.nextpad++/plugins/Config");
+    // Fallback only if the host returns empty (it does not on shipped versions);
+    // use the macOS app-support base, NOT a legacy ~/.nextpad++ dot-folder.
+    std::string dir = buf[0] ? buf : (nsToStd(NSHomeDirectory()) + "/Library/Application Support/Nextpad++/plugins/Config");
     return dir;
 }
 static std::string dictDir() {
