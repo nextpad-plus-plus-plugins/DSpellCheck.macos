@@ -124,6 +124,7 @@ struct Settings {
     bool check_default_udl_style = true;
     // suggestions
     bool select_word_on_context_menu_click = true;
+    bool suggestions_on_left_click = false;  // default: right-click shows suggestions
     std::string language_name_style = "english"; // original/english/native
     std::string hunspell_user_path;          // dict dir (user)
     bool write_debug_log = false;
@@ -190,6 +191,7 @@ static void loadSettings() {
         B("check_variable_functions", g_set.check_variable_functions);
         B("check_default_udl_style", g_set.check_default_udl_style);
         B("select_word_on_context_menu_click", g_set.select_word_on_context_menu_click);
+        B("suggestions_on_left_click", g_set.suggestions_on_left_click);
         S("language_name_style", g_set.language_name_style);
         S("hunspell_user_path", g_set.hunspell_user_path);
         B("write_debug_log", g_set.write_debug_log);
@@ -222,6 +224,7 @@ static void saveSettings() {
         B("check_variable_functions", g_set.check_variable_functions);
         B("check_default_udl_style", g_set.check_default_udl_style);
         B("select_word_on_context_menu_click", g_set.select_word_on_context_menu_click);
+        B("suggestions_on_left_click", g_set.suggestions_on_left_click);
         S("language_name_style", g_set.language_name_style);
         S("hunspell_user_path", g_set.hunspell_user_path);
         B("write_debug_log", g_set.write_debug_log);
@@ -638,8 +641,11 @@ static void showSuggestionsForPosition(intptr_t pos) {
 // ===========================================================================
 // Find next / previous misspelling
 // ===========================================================================
+static void promptMissingDictionary();
+
 static void findMistake(bool forward) {
-    if (!g_engine.working() || !fileTypeAllowsCheck()) { NSBeep(); return; }
+    if (!g_engine.working()) { promptMissingDictionary(); return; }
+    if (!fileTypeAllowsCheck()) { NSBeep(); return; }
     intptr_t len = sciLen();
     if (len == 0) { NSBeep(); return; }
     intptr_t cur = sci(SCI_GETCURRENTPOS);
@@ -708,8 +714,16 @@ static void ignoreWordAtCursor() {
 static void doRecheckSoon();
 static void showDownloadDialog();
 static void showMultiLanguageDialog();
+static void promptMissingDictionary();
 
 static void cmdAutoCheck() {
+    if (!g_engine.working()) {
+        // No dictionary → toggling would be a silent no-op (the fresh-install
+        // "toolbar button does nothing" trap). Offer the fix instead.
+        npp(NPPM_SETMENUITEMCHECK, (uintptr_t)funcItem[MI_AutoCheck]._cmdID, g_set.auto_check_text ? 1 : 0);
+        promptMissingDictionary();
+        return;
+    }
     g_set.auto_check_text = !g_set.auto_check_text;
     npp(NPPM_SETMENUITEMCHECK, (uintptr_t)funcItem[MI_AutoCheck]._cmdID, g_set.auto_check_text ? 1 : 0);
     saveSettings();
@@ -836,6 +850,7 @@ static void showDownloadDialog();   // defined in download phase
 @property(nonatomic, strong) NSTextField *fileTypes;
 @property(nonatomic, strong) NSButton *cbComments, *cbStrings, *cbVarNames;
 @property(nonatomic, strong) NSButton *cbSelectWord;
+@property(nonatomic, strong) NSButton *cbLeftClick;
 // Advanced tab
 @property(nonatomic, strong) NSButton *igDigit, *igStartCap, *igHaveCap, *igAllCap, *igOne, *igUnderscore;
 @property(nonatomic, strong) NSTextField *minLen;
@@ -850,7 +865,7 @@ static void showDownloadDialog();   // defined in download phase
 }
 
 - (void)build {
-    NSRect r = NSMakeRect(0, 0, 560, 620);
+    NSRect r = NSMakeRect(0, 0, 560, 648);
     _window = [[NSWindow alloc] initWithContentRect:r
         styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
         backing:NSBackingStoreBuffered defer:YES];
@@ -858,21 +873,21 @@ static void showDownloadDialog();   // defined in download phase
     _window.releasedWhenClosed = NO; _window.delegate = self;
     NSView *root = _window.contentView;
 
-    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(12, 56, 536, 552)];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(12, 56, 536, 580)];
     [root addSubview:tabs];
     NSTabViewItem *simple = [[NSTabViewItem alloc] initWithIdentifier:@"simple"]; simple.label = @"Simple";
     NSTabViewItem *adv = [[NSTabViewItem alloc] initWithIdentifier:@"advanced"]; adv.label = @"Advanced";
     [tabs addTabViewItem:simple]; [tabs addTabViewItem:adv];
-    NSView *sv = [[NSView alloc] initWithFrame:NSMakeRect(0,0,520,520)]; simple.view = sv;
-    NSView *av = [[NSView alloc] initWithFrame:NSMakeRect(0,0,520,520)]; adv.view = av;
+    NSView *sv = [[NSView alloc] initWithFrame:NSMakeRect(0,0,520,548)]; simple.view = sv;
+    NSView *av = [[NSView alloc] initWithFrame:NSMakeRect(0,0,520,548)]; adv.view = av;
 
     // ---- Simple tab (top-down; y measured from bottom) ----
     CGFloat W = 520;
-    [self lbl:@"Library:" frame:NSMakeRect(12, 484, 70, 20) to:sv];
-    NSPopUpButton *lib = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(86, 480, 150, 26)];
+    [self lbl:@"Library:" frame:NSMakeRect(12, 512, 70, 20) to:sv];
+    NSPopUpButton *lib = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(86, 508, 150, 26)];
     [lib addItemWithTitle:@"Hunspell"]; [sv addSubview:lib];
 
-    NSBox *hbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 350, W-24, 122)];
+    NSBox *hbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 378, W-24, 122)];
     hbox.title = @"Hunspell Settings"; [sv addSubview:hbox];
     [self lbl:@"Hunspell Dictionaries Path" frame:NSMakeRect(10, 78, 220, 18) to:hbox];
     _pathField = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 56, W-24-60, 22)];
@@ -886,17 +901,17 @@ static void showDownloadDialog();   // defined in download phase
     NSButton *reveal = [NSButton buttonWithTitle:@"Reveal" target:self action:@selector(reveal:)];
     reveal.frame = NSMakeRect(W-24-90, 12, 80, 28); [hbox addSubview:reveal];
 
-    [self lbl:@"Language Naming Style:" frame:NSMakeRect(12, 318, 170, 20) to:sv];
-    _namingStyle = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(190, 314, 180, 26)];
+    [self lbl:@"Language Naming Style:" frame:NSMakeRect(12, 346, 170, 20) to:sv];
+    _namingStyle = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(190, 342, 180, 26)];
     [_namingStyle addItemsWithTitles:@[@"Original", @"English", @"Native"]]; [sv addSubview:_namingStyle];
 
-    [self lbl:@"Language:" frame:NSMakeRect(12, 286, 170, 20) to:sv];
-    _language = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(190, 282, 180, 26)]; [sv addSubview:_language];
+    [self lbl:@"Language:" frame:NSMakeRect(12, 314, 170, 20) to:sv];
+    _language = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(190, 310, 180, 26)]; [sv addSubview:_language];
 
-    [self lbl:@"Max Number of Suggestions:" frame:NSMakeRect(12, 254, 220, 20) to:sv];
-    _maxSugg = [[NSTextField alloc] initWithFrame:NSMakeRect(240, 252, 60, 22)]; [sv addSubview:_maxSugg];
+    [self lbl:@"Max Number of Suggestions:" frame:NSMakeRect(12, 282, 220, 20) to:sv];
+    _maxSugg = [[NSTextField alloc] initWithFrame:NSMakeRect(240, 280, 60, 22)]; [sv addSubview:_maxSugg];
 
-    NSBox *fbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 150, W-24, 92)];
+    NSBox *fbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 178, W-24, 92)];
     fbox.title = @"File Types (Separate with semicolon ; )"; [fbox setContentViewMargins:NSMakeSize(6,4)]; [sv addSubview:fbox];
     _radioThose = [NSButton radioButtonWithTitle:@"Check only those:" target:self action:@selector(radioChanged:)];
     _radioThose.frame = NSMakeRect(10, 42, 180, 20); [fbox addSubview:_radioThose];
@@ -904,28 +919,30 @@ static void showDownloadDialog();   // defined in download phase
     _radioNotThose.frame = NSMakeRect(220, 42, 200, 20); [fbox addSubview:_radioNotThose];
     _fileTypes = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 12, W-44, 22)]; [fbox addSubview:_fileTypes];
 
-    NSBox *cbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 86, W-24, 56)];
+    NSBox *cbox = [[NSBox alloc] initWithFrame:NSMakeRect(12, 114, W-24, 56)];
     cbox.title = @"In code, check only:"; [sv addSubview:cbox];
     _cbComments = [NSButton checkboxWithTitle:@"Comments" target:nil action:nil]; _cbComments.frame = NSMakeRect(10, 8, 110, 20); [cbox addSubview:_cbComments];
     _cbStrings = [NSButton checkboxWithTitle:@"Strings" target:nil action:nil]; _cbStrings.frame = NSMakeRect(130, 8, 100, 20); [cbox addSubview:_cbStrings];
     _cbVarNames = [NSButton checkboxWithTitle:@"Function/Variable names" target:nil action:nil]; _cbVarNames.frame = NSMakeRect(240, 8, 230, 20); [cbox addSubview:_cbVarNames];
 
-    [self lbl:@"Suggestions Control:" frame:NSMakeRect(12, 54, 160, 20) to:sv];
-    NSPopUpButton *sc = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(180, 50, 200, 26)];
+    [self lbl:@"Suggestions Control:" frame:NSMakeRect(12, 82, 160, 20) to:sv];
+    NSPopUpButton *sc = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(180, 78, 200, 26)];
     [sc addItemWithTitle:@"Use N++ Context Menu"]; [sv addSubview:sc];
     _cbSelectWord = [NSButton checkboxWithTitle:@"Select the Misspelled Words when Menu is Triggered" target:nil action:nil];
-    _cbSelectWord.frame = NSMakeRect(12, 20, W-24, 20); [sv addSubview:_cbSelectWord];
+    _cbSelectWord.frame = NSMakeRect(12, 48, W-24, 20); [sv addSubview:_cbSelectWord];
+    _cbLeftClick = [NSButton checkboxWithTitle:@"Show Suggestions on Left Click (instead of Right Click)" target:nil action:nil];
+    _cbLeftClick.frame = NSMakeRect(12, 20, W-24, 20); [sv addSubview:_cbLeftClick];
 
     // ---- Advanced tab ----
-    [self lbl:@"Ignore words that…" frame:NSMakeRect(12, 484, 300, 20) to:av];
-    _igDigit = [NSButton checkboxWithTitle:@"…contain a digit" target:nil action:nil]; _igDigit.frame = NSMakeRect(20, 456, 300, 20); [av addSubview:_igDigit];
-    _igStartCap = [NSButton checkboxWithTitle:@"…start with a capital letter" target:nil action:nil]; _igStartCap.frame = NSMakeRect(20, 432, 300, 20); [av addSubview:_igStartCap];
-    _igHaveCap = [NSButton checkboxWithTitle:@"…have a capital letter not at the start (camelCase, ALLCAPS)" target:nil action:nil]; _igHaveCap.frame = NSMakeRect(20, 408, 460, 20); [av addSubview:_igHaveCap];
-    _igAllCap = [NSButton checkboxWithTitle:@"…are entirely capitalized" target:nil action:nil]; _igAllCap.frame = NSMakeRect(20, 384, 300, 20); [av addSubview:_igAllCap];
-    _igOne = [NSButton checkboxWithTitle:@"…are a single letter" target:nil action:nil]; _igOne.frame = NSMakeRect(20, 360, 300, 20); [av addSubview:_igOne];
-    _igUnderscore = [NSButton checkboxWithTitle:@"…contain an underscore" target:nil action:nil]; _igUnderscore.frame = NSMakeRect(20, 336, 300, 20); [av addSubview:_igUnderscore];
-    [self lbl:@"Minimum word length to check:" frame:NSMakeRect(20, 300, 230, 20) to:av];
-    _minLen = [[NSTextField alloc] initWithFrame:NSMakeRect(252, 298, 60, 22)]; [av addSubview:_minLen];
+    [self lbl:@"Ignore words that…" frame:NSMakeRect(12, 512, 300, 20) to:av];
+    _igDigit = [NSButton checkboxWithTitle:@"…contain a digit" target:nil action:nil]; _igDigit.frame = NSMakeRect(20, 484, 300, 20); [av addSubview:_igDigit];
+    _igStartCap = [NSButton checkboxWithTitle:@"…start with a capital letter" target:nil action:nil]; _igStartCap.frame = NSMakeRect(20, 460, 300, 20); [av addSubview:_igStartCap];
+    _igHaveCap = [NSButton checkboxWithTitle:@"…have a capital letter not at the start (camelCase, ALLCAPS)" target:nil action:nil]; _igHaveCap.frame = NSMakeRect(20, 436, 460, 20); [av addSubview:_igHaveCap];
+    _igAllCap = [NSButton checkboxWithTitle:@"…are entirely capitalized" target:nil action:nil]; _igAllCap.frame = NSMakeRect(20, 412, 300, 20); [av addSubview:_igAllCap];
+    _igOne = [NSButton checkboxWithTitle:@"…are a single letter" target:nil action:nil]; _igOne.frame = NSMakeRect(20, 388, 300, 20); [av addSubview:_igOne];
+    _igUnderscore = [NSButton checkboxWithTitle:@"…contain an underscore" target:nil action:nil]; _igUnderscore.frame = NSMakeRect(20, 364, 300, 20); [av addSubview:_igUnderscore];
+    [self lbl:@"Minimum word length to check:" frame:NSMakeRect(20, 328, 230, 20) to:av];
+    _minLen = [[NSTextField alloc] initWithFrame:NSMakeRect(252, 326, 60, 22)]; [av addSubview:_minLen];
 
     // ---- bottom buttons ----
     NSButton *ok = [NSButton buttonWithTitle:@"OK" target:self action:@selector(ok:)]; ok.frame = NSMakeRect(300, 14, 78, 30); ok.keyEquivalent = @"\r"; [root addSubview:ok];
@@ -947,6 +964,7 @@ static void showDownloadDialog();   // defined in download phase
     _radioNotThose.state = g_set.check_those ? NSControlStateValueOff : NSControlStateValueOn;
     _fileTypes.stringValue = stdToNs(g_set.file_types);
     _cbSelectWord.state = g_set.select_word_on_context_menu_click ? NSControlStateValueOn : NSControlStateValueOff;
+    _cbLeftClick.state = g_set.suggestions_on_left_click ? NSControlStateValueOn : NSControlStateValueOff;
     _cbComments.state = g_set.check_comments ? NSControlStateValueOn : NSControlStateValueOff;
     _cbStrings.state  = g_set.check_strings ? NSControlStateValueOn : NSControlStateValueOff;
     _cbVarNames.state = g_set.check_variable_functions ? NSControlStateValueOn : NSControlStateValueOff;
@@ -960,6 +978,14 @@ static void showDownloadDialog();   // defined in download phase
 }
 - (void)rebuildLanguageList {
     [_language removeAllItems];
+    if (g_engine.available.empty()) {
+        // Fresh install: make the empty popup say why (Windows disables the combo)
+        [_language addItemWithTitle:@"(none installed — use Download…)"];
+        _language.lastItem.enabled = NO;
+        _language.enabled = NO;
+        return;
+    }
+    _language.enabled = YES;
     for (auto &kv : g_engine.available) {
         [_language addItemWithTitle:languageDisplayName(kv.first)];
         _language.lastItem.representedObject = stdToNs(kv.first);
@@ -995,6 +1021,7 @@ static void showDownloadDialog();   // defined in download phase
     g_set.check_strings = (_cbStrings.state == NSControlStateValueOn);
     g_set.check_variable_functions = (_cbVarNames.state == NSControlStateValueOn);
     g_set.select_word_on_context_menu_click = (_cbSelectWord.state == NSControlStateValueOn);
+    g_set.suggestions_on_left_click = (_cbLeftClick.state == NSControlStateValueOn);
     g_set.ignore_containing_digit = (_igDigit.state == NSControlStateValueOn);
     g_set.ignore_starting_with_capital = (_igStartCap.state == NSControlStateValueOn);
     g_set.ignore_having_a_capital = (_igHaveCap.state == NSControlStateValueOn);
@@ -1247,6 +1274,80 @@ static void showDownloadDialog() {
 }
 
 // ===========================================================================
+// Missing-dictionary prompt (fresh install, or the selected dictionary was
+// removed). Windows leaves the Language combo disabled and stays silent; on a
+// fresh install here that reads as "the plugin does nothing", so offer the fix.
+// ===========================================================================
+static void downloadDefaultEnglish() {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *aff = nil, *dic = nil; NSString *err = nil;
+        for (NSString *branch in @[@"master", @"main"]) {
+            NSString *base = [NSString stringWithFormat:@"https://raw.githubusercontent.com/LibreOffice/dictionaries/%@/en/", branch];
+            aff = httpGet([base stringByAppendingString:@"en_US.aff"], &err);
+            if (!aff) continue;
+            dic = httpGet([base stringByAppendingString:@"en_US.dic"], &err);
+            break;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (aff && dic) {
+                std::string dir = dictDir();
+                [aff writeToFile:stdToNs(dir + "/en_US.aff") atomically:YES];
+                [dic writeToFile:stdToNs(dir + "/en_US.dic") atomically:YES];
+                g_set.language = "en_US"; g_set.multi_mode = false;
+                g_set.auto_check_text = true;   // the user asked for spell checking — turn it on
+                npp(NPPM_SETMENUITEMCHECK, (uintptr_t)funcItem[MI_AutoCheck]._cmdID, 1);
+                saveSettings();
+                g_engine.scan();
+                g_engine.setLanguage(g_set.language);
+                recheckVisible();
+                NSAlert *a = [[NSAlert alloc] init];
+                a.messageText = @"English dictionary installed";
+                a.informativeText = @"Spell checking is now active. More languages: "
+                    "Plugins ▸ DSpellCheck ▸ Change Current Language… ▸ Download Languages…";
+                [a addButtonWithTitle:@"OK"]; [a runModal];
+            } else {
+                NSAlert *a = [[NSAlert alloc] init];
+                a.messageText = @"Download failed";
+                a.informativeText = [NSString stringWithFormat:@"The English dictionary could not be downloaded (%@). "
+                    "You can pick a dictionary in the download dialog instead.", err ?: @"no network?"];
+                [a addButtonWithTitle:@"OK"]; [a runModal];
+                showDownloadDialog();
+            }
+        });
+    });
+}
+
+static void promptMissingDictionary() {
+    if (g_engine.working()) return;
+    @autoreleasepool {
+        g_engine.scan();
+        NSAlert *a = [[NSAlert alloc] init];
+        if (g_engine.available.empty()) {
+            a.messageText = @"No spelling dictionary installed";
+            a.informativeText = @"DSpellCheck has no Hunspell dictionaries yet, so spell checking "
+                "can't run. Download the English (en_US) dictionary now?\n\n"
+                "Other languages are available under \"Download Other…\" — or later via "
+                "Plugins ▸ DSpellCheck ▸ Change Current Language… ▸ Download Languages…";
+            [a addButtonWithTitle:@"Download English"];
+            [a addButtonWithTitle:@"Download Other…"];
+            [a addButtonWithTitle:@"Later"];
+            NSModalResponse r = [a runModal];
+            if (r == NSAlertFirstButtonReturn) downloadDefaultEnglish();
+            else if (r == NSAlertSecondButtonReturn) showDownloadDialog();
+        } else {
+            a.messageText = @"Dictionary not installed";
+            a.informativeText = [NSString stringWithFormat:@"The dictionary for “%@” is not "
+                "installed, so spell checking can't run. Download it, or switch to one of the "
+                "installed languages (Plugins ▸ DSpellCheck ▸ Change Current Language…).",
+                languageDisplayName(g_set.language)];
+            [a addButtonWithTitle:@"Download…"];
+            [a addButtonWithTitle:@"Later"];
+            if ([a runModal] == NSAlertFirstButtonReturn) showDownloadDialog();
+        }
+    }
+}
+
+// ===========================================================================
 // Multiple Languages selection dialog
 // ===========================================================================
 @interface DSCMultiLang : NSObject <NSWindowDelegate>
@@ -1317,32 +1418,101 @@ static void doRecheckSoon() {
 }
 
 // ===========================================================================
-// Left single-click on a misspelled word → suggestions popup.
+// Click on a misspelled word → suggestions popup.
 //
-// App-wide local monitor on leftMouseUp. The click is never consumed (normal
-// caret placement / editing is preserved); after the click is processed we read
-// the caret position (so no coordinate mapping is needed) and, if it's a plain
-// click — not a drag-selection — on a misspelled word, we show the suggestions.
-// This avoids fighting the host's right-click context menu entirely.
+// Two app-wide local monitors; which one acts is decided per event from
+// g_set.suggestions_on_left_click, so switching the Settings checkbox applies
+// immediately.
+//
+// RIGHT-click (the default): on rightMouseDown over a misspelled word in the
+// focused editor, the event is consumed and the suggestions menu is shown in
+// place of the host's context menu. Anywhere else (other views, margins,
+// correctly spelled words) the event passes through and the normal context
+// menu appears. The word is resolved from the mouse position
+// (SCI_POSITIONFROMPOINTCLOSE in the editor content view's flipped coords),
+// since a right-click does not move the caret.
+//
+// LEFT-click (optional): the click is never consumed (normal caret placement /
+// editing is preserved); after the click is processed we read the caret
+// position (so no coordinate mapping is needed) and, if it's a plain click —
+// not a drag-selection — on a misspelled word, we show the suggestions.
 // ===========================================================================
-static id g_clickMonitor = nil;
-static void installClickMonitor() {
-    if (g_clickMonitor) return;
-    g_clickMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp
-        handler:^NSEvent *(NSEvent *e) {
-            if (!g_set.auto_check_text || !g_engine.working()) return e;
-            if (e.clickCount != 1) return e;   // ignore double/triple clicks
-            // defer until after Scintilla has processed the click and moved the caret
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (sci(SCI_GETSELECTIONSTART) != sci(SCI_GETSELECTIONEND)) return; // was a drag-select
-                intptr_t pos = sci(SCI_GETCURRENTPOS);
+static id g_leftClickMonitor = nil;
+static id g_rightClickMonitor = nil;
+
+// The editor's text area is Scintilla's SCIContentView. With a split view
+// there are two; suggestions must target the editor that sci() routes to (the
+// focused one), so when more than one is visible the hit view must be first
+// responder. With a single editor the hit view is unambiguous.
+static void countSciContentViews(NSView *v, Class cls, int &n) {
+    if ([v isKindOfClass:cls] && !v.hiddenOrHasHiddenAncestor) { ++n; return; }
+    for (NSView *sub in v.subviews) countSciContentViews(sub, cls, n);
+}
+static bool hitIsActionableEditor(NSView *hit) {
+    Class cls = NSClassFromString(@"SCIContentView");
+    if (!cls) { dbg("rclick: SCIContentView class not found"); return false; }
+    if (![hit isKindOfClass:cls]) { dbg(std::string("rclick: hit is ") + hit.className.UTF8String); return false; }
+    if (hit.window.firstResponder == hit) return true;
+    int n = 0; countSciContentViews(hit.window.contentView, cls, n);
+    dbg("rclick: not first responder; visible SCIContentViews=" + std::to_string(n) +
+        " fr=" + std::string(((NSObject *)hit.window.firstResponder).className.UTF8String ?: "?"));
+    return n == 1;
+}
+
+static void installClickMonitors() {
+    if (!g_rightClickMonitor) {
+        g_rightClickMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown
+            handler:^NSEvent *(NSEvent *e) {
+                if (g_set.suggestions_on_left_click) return e;
+                if (!g_set.auto_check_text || !g_engine.working() || !e.window) return e;
+                NSView *hit = [e.window.contentView hitTest:e.locationInWindow];
+                if (!hit) { dbg("rclick: no hit view"); return e; }
+                if (!hitIsActionableEditor(hit)) return e;
+                // SCI_POSITIONFROMPOINTCLOSE expects margin-INCLUSIVE coordinates
+                // (ViewStyle: marginInside, textStart = sum of margin widths), but the
+                // SCIContentView we hit excludes the line-number ruler: SCIScrollView
+                // tiles the clip view to start after it (clip frame.origin.x == ruler
+                // width == textStart). Verified live: at clip x 62, view-space x picked
+                // the word one over to the left; view x + clip origin hits the clicked
+                // column exactly. The bounds-origin subtraction mirrors
+                // ScintillaCocoa::ConvertPoint (it is (0,0) here — Scintilla scrolls
+                // internally — but kept for parity with the backend's own conversion).
+                NSPoint p = [hit convertPoint:e.locationInWindow fromView:nil];
+                NSScrollView *sv = hit.enclosingScrollView;
+                if (sv) {
+                    NSPoint o = sv.contentView.bounds.origin;
+                    p.x -= o.x; p.y -= o.y;
+                    p.x += sv.contentView.frame.origin.x;   // ruler offset = textStart
+                }
+                intptr_t pos = sci(SCI_POSITIONFROMPOINTCLOSE, (uintptr_t)(NSInteger)p.x, (intptr_t)(NSInteger)p.y);
+                dbg("rclick: p=(" + std::to_string((int)p.x) + "," + std::to_string((int)p.y) + ") pos=" + std::to_string(pos));
+                if (pos < 0) return e;
                 intptr_t ws, we; std::string word;
-                if (!wordAt(pos, ws, we, word)) return;
+                if (!wordAt(pos, ws, we, word)) { dbg("rclick: no word at pos"); return e; }
                 std::string w = trimApostrophes(word);
-                if (shouldCheckWord(w) && !g_engine.check(w)) showSuggestionsForPosition(pos);
-            });
-            return e; // never consume left clicks
-        }];
+                if (!shouldCheckWord(w) || g_engine.check(w)) { dbg("rclick: '" + w + "' not misspelled"); return e; }
+                dispatch_async(dispatch_get_main_queue(), ^{ showSuggestionsForPosition(pos); });
+                return (NSEvent *)nil; // consume — suggestions replace the context menu here
+            }];
+    }
+    if (!g_leftClickMonitor) {
+        g_leftClickMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp
+            handler:^NSEvent *(NSEvent *e) {
+                if (!g_set.suggestions_on_left_click) return e;
+                if (!g_set.auto_check_text || !g_engine.working()) return e;
+                if (e.clickCount != 1) return e;   // ignore double/triple clicks
+                // defer until after Scintilla has processed the click and moved the caret
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (sci(SCI_GETSELECTIONSTART) != sci(SCI_GETSELECTIONEND)) return; // was a drag-select
+                    intptr_t pos = sci(SCI_GETCURRENTPOS);
+                    intptr_t ws, we; std::string word;
+                    if (!wordAt(pos, ws, we, word)) return;
+                    std::string w = trimApostrophes(word);
+                    if (shouldCheckWord(w) && !g_engine.check(w)) showSuggestionsForPosition(pos);
+                });
+                return e; // never consume left clicks
+            }];
+    }
 }
 
 // ===========================================================================
@@ -1391,7 +1561,17 @@ extern "C" NPP_EXPORT void beNotified(SCNotification *n) {
     if (!n) return;
     switch (n->nmhdr.code) {
         case NPPN_TBMODIFICATION: handleToolbarModification(); break;
-        case NPPN_READY: applyIndicatorStyle(); installClickMonitor(); if (g_set.auto_check_text) recheckVisible(); break;
+        case NPPN_READY:
+            applyIndicatorStyle();
+            installClickMonitors();
+            if (g_set.auto_check_text) {
+                recheckVisible();
+                // Fresh install (or dictionaries removed): spell checking is on but
+                // can't run. Surface it once instead of sitting there doing nothing.
+                if (!g_engine.working())
+                    dispatch_async(dispatch_get_main_queue(), ^{ promptMissingDictionary(); });
+            }
+            break;
         case NPPN_BUFFERACTIVATED: if (g_set.auto_check_text) doRecheckSoon(); break;
         case SCN_MODIFIED:
             if ((n->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) && g_set.auto_check_text) doRecheckSoon();
